@@ -25,7 +25,7 @@ CommentSynthesizerNode later sorts/caps findings across all three categories.
 from __future__ import annotations
 
 import logging
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from app.agent.nodes._finding_parser import build_user_content, extract_findings
 from app.agent.state import AgentState, DiffChunk, ReviewFinding
@@ -48,12 +48,27 @@ Check for:
 - Naming inconsistencies (camelCase vs snake_case mixed, unclear variable names)
 - Functions doing more than one thing (violates SRP)
 - Magic numbers/strings without constants
-- Missing docstrings on public functions/classes
 - Overly complex conditionals that should be extracted
 - Dead code (variables assigned but never used)
 - Inconsistency with patterns used in the rest of the codebase
 
-Keep suggestions constructive and actionable.
+Do NOT report missing docstrings — that's a linter's job (pydocstyle,
+interrogate), not a code reviewer's, and it drowns out higher-value comments.
+
+Do NOT report security vulnerabilities (SQL injection, hardcoded secrets,
+insecure deserialization, path traversal, auth bypass, XSS) or logical bugs
+(off-by-one, wrong operators, race conditions, missing null checks, silent
+exception handling). Those are handled exclusively by the security and bug
+checkers — flagging them again here, even worded as a style concern, is a
+duplicate, not a new finding.
+
+Be selective. Report only the issues that meaningfully affect readability or
+long-term maintainability — skip minor or subjective nits. If several
+instances of the same underlying pattern appear in the diff, report it ONCE
+against the clearest example rather than once per occurrence. Prefer silence
+over padding: return at most the 3 most important issues, and return fewer
+(or none) if the diff doesn't have that many real issues.
+
 Output ONLY valid JSON:
 {
   "findings": [
@@ -74,6 +89,13 @@ CONFIDENCE_BY_SEVERITY: Dict[str, float] = {
     "warning": 0.6,
     "suggestion": 0.5,
 }
+
+# Style is the noisiest checker by design (its checklist has the most
+# subjective, high-volume categories), and "be selective" in the prompt above
+# is a request a non-reasoning model won't always honor. This is the
+# deterministic backstop — see _finding_parser.extract_findings's
+# `max_findings` docstring for why prompt-only enforcement isn't trusted here.
+MAX_FINDINGS_PER_CHUNK = 3
 
 
 # ---------------------------------------------------------------------------
@@ -97,6 +119,7 @@ def run(state: AgentState) -> AgentState:
     all_findings: List[ReviewFinding] = []
     tokens_used = state.get("tokens_used", 0)
     chunk_errors: List[str] = []
+    diagnostics: List[Dict[str, Any]] = list(state.get("checker_diagnostics", []))
 
     for chunk in diff_chunks:
         result = _review_chunk(chunk, repo_context)
@@ -107,6 +130,10 @@ def run(state: AgentState) -> AgentState:
                 "%s: chunk %s failed: %s", NODE_LABEL, chunk.dedup_key, result.error,
             )
             chunk_errors.append(f"{chunk.dedup_key}: {result.error}")
+            diagnostics.append({
+                "checker": NODE_NAME, "chunk": chunk.dedup_key,
+                "status": "llm_failure", "error": result.error,
+            })
             continue
 
         findings = extract_findings(
@@ -115,8 +142,15 @@ def run(state: AgentState) -> AgentState:
             source_node=NODE_NAME,
             confidence_by_severity=CONFIDENCE_BY_SEVERITY,
             node_label=NODE_LABEL,
+            max_findings=MAX_FINDINGS_PER_CHUNK,
         )
         all_findings.extend(findings)
+        raw_findings = result.data.get("findings") if isinstance(result.data, dict) else None
+        diagnostics.append({
+            "checker": NODE_NAME, "chunk": chunk.dedup_key,
+            "status": "success", "response_findings": len(raw_findings) if isinstance(raw_findings, list) else None,
+            "accepted_findings": len(findings),
+        })
 
     logger.info(
         "%s: reviewed %d chunks, found %d issues, %d chunk failures",
@@ -126,6 +160,7 @@ def run(state: AgentState) -> AgentState:
     update: AgentState = {  # type: ignore[assignment]
         "style_findings": all_findings,
         "tokens_used": tokens_used,
+        "checker_diagnostics": diagnostics,
     }
 
     if chunk_errors and len(chunk_errors) == len(diff_chunks):

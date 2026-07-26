@@ -4,8 +4,8 @@
 
 DevMind listens for PR events on GitHub, queues them for async processing, retrieves relevant context from the rest of the codebase using RAG, runs a multi-node LangGraph pipeline against the diff, and posts structured, prioritized review comments back on the PR — all on a fully free-tier infrastructure stack.
 
-[![CI](https://img.shields.io/badge/tests-292%20passing-brightgreen)]()
-[![Python](https://img.shields.io/badge/python-3.12-blue)]()
+[![CI](https://img.shields.io/badge/tests-312%20passing-brightgreen)]()
+[![Python](https://img.shields.io/badge/python-3.13-blue)]()
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)]()
 
 ---
@@ -99,8 +99,8 @@ GitHub PR opened / synchronize
 | Cache / idempotency | Upstash Redis | Atomic `SET NX`, low-latency dedup |
 | Persistence | Supabase Postgres | Reviews, findings, repos, DLQ — one relational store |
 | GitHub integration | GitHub App + PyGithub | Better rate limits than OAuth apps |
-| Testing | pytest, pytest-asyncio, pytest-mock | 292 passing unit tests across all modules |
-| Containerization | Docker (multi-stage) | `python:3.12-slim-bookworm` base — avoids musl/Alpine wheel issues |
+| Testing | pytest, pytest-asyncio, pytest-mock | 312 passing unit tests across all modules |
+| Containerization | Docker (multi-stage) | `python:3.13-slim-bookworm` base — avoids musl/Alpine wheel issues |
 | CI | GitHub Actions | Tests run on every push |
 
 ---
@@ -206,14 +206,14 @@ devmind/
 ├── processor/
 │   └── handler.py                  # AWS Lambda entry point (asyncio.run() wrapper)
 ├── tests/
-│   ├── unit/                        # 292 tests — nodes, validators, idempotency, chunking
+│   ├── unit/                        # 312 tests — nodes, validators, idempotency, chunking
 │   ├── integration/                 # full LangGraph run with mocked LLM
 │   └── eval/                        # eval dataset + metrics runner
 ├── scripts/
 │   ├── index_repo.py
 │   └── run_evals.py
 ├── .github/workflows/ci.yml
-├── Dockerfile                       # multi-stage, python:3.12-slim-bookworm
+├── Dockerfile                       # multi-stage, python:3.13-slim-bookworm
 ├── railway.toml
 ├── .dockerignore
 ├── requirements.txt
@@ -274,7 +274,7 @@ A single `_finding_parser.py` module handles JSON parsing/validation for all thr
 | **Direct Groq SDK over LangChain's `ChatGroq`** | Direct token-usage visibility and full control over JSON error handling at the exact failure point |
 | **Separate node per concern (security/bug/style)** | Independent testability and failure isolation — a bulkhead pattern applied to LLM pipeline nodes |
 | **`hmac.compare_digest()` over `==`** | Closes a timing side-channel that a naive short-circuiting string comparison leaves open |
-| **`python:3.12-slim-bookworm` over Alpine** | Avoids musl libc wheel incompatibilities in the multi-stage Docker build |
+| **`python:3.13-slim-bookworm` over Alpine** | Avoids musl libc wheel incompatibilities in the multi-stage Docker build |
 | **HuggingFace Inference API over local embeddings** | A local `sentence-transformers` + PyTorch install would blow past Lambda's 250MB deployment package limit |
 | **Comment cap at 15, prioritized** | Noise destroys trust — a PR flooded with 40 minor suggestions gets ignored wholesale |
 
@@ -282,7 +282,7 @@ A single `_finding_parser.py` module handles JSON parsing/validation for all thr
 
 ## Testing
 
-**292 passing unit tests** across nodes, validators, idempotency logic, and chunking — built without needing live LLM, GitHub, Postgres, or Redis dependencies in CI.
+**312 passing unit tests** across nodes, validators, idempotency logic, and chunking — built without needing live LLM, GitHub, Postgres, or Redis dependencies in CI.
 
 ```bash
 pytest                          # full suite
@@ -330,12 +330,14 @@ docker run --env-file .env -p 8000:8000 devmind
 
 DevMind is evaluated against a hand-labeled dataset of real open-source PRs with known human review comments, categorized by type (security/bug/style) and severity.
 
-| Metric | Target |
-|---|---|
-| Security precision | > 70% |
-| Bug detection recall | > 50% |
-| Avg latency (p50), webhook → posted comment | < 30s |
-| False positive rate | < 20% |
+| Metric | Target | Latest run (2026-07-26) |
+|---|---|---|
+| Precision | — | 84.2% |
+| Recall | > 50% (bug detection) | 84.2% |
+| Avg latency (p50), webhook → posted comment | < 30s | 12.0s |
+| False positive rate | < 20% | 15.8% |
+
+10 hand-labeled samples, 19 findings, 16 true positives. Most of the remaining false positives/negatives trace back to the `CommentSynthesizerNode`'s cross-category near-duplicate suppression being miscalibrated against real LLM phrasing variance (see its module docstring) rather than the checkers themselves under- or over-reporting.
 
 ```bash
 python scripts/run_evals.py   # runs the full pipeline against tests/eval/eval_dataset
@@ -371,7 +373,7 @@ python scripts/run_evals.py   # runs the full pipeline against tests/eval/eval_d
 
 Issues and PRs are welcome. Before opening a PR:
 
-1. Run `pytest` locally — all 292 tests must pass.
+1. Run `pytest` locally — all 312 tests must pass.
 2. Add unit tests for any new node or module (see `tests/unit` for the existing patterns).
 3. Keep checker-node system prompts JSON-only — no preamble, no markdown fences — since `_finding_parser.py` expects strict JSON.
 4. Run `docker build -t devmind .` to confirm the multi-stage build still succeeds.

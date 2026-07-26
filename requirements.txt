@@ -24,6 +24,7 @@ uvicorn==0.49.*             # ASGI server — `uvicorn app.main:app`
 # LLM & agent orchestration
 # ---------------------------------------------------------------------------
 groq==1.4.*                 # Groq SDK — direct API calls (not via LangChain)
+google-genai==2.12.*        # Gemini fallback provider
 langgraph==1.2.*            # Agent graph orchestration
 
 # ---------------------------------------------------------------------------

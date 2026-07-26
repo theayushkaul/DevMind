@@ -1,7 +1,7 @@
 """
 app/llm/client.py
 ──────────────────
-A thin, shared wrapper around the Groq SDK.
+A shared LLM wrapper with Groq as the primary provider and Gemini as fallback.
 
 Why this exists (see also: conversation with Ayush on LangChain vs direct SDK):
 SecurityCheckerNode, LogicBugDetectorNode, and StyleCheckerNode all do the
@@ -15,6 +15,9 @@ exact same low-level dance:
 Rather than re-implement that four times with four slightly different bugs,
 every checker node calls `call_llm_json()` from this module. The node only
 owns its system prompt and its domain-specific parsing of the "findings" key.
+
+When Groq's daily token cap is exhausted, calls automatically fall back to
+Gemini. Per-minute Groq limits still use the normal backoff/retry policy.
 
 Design decisions:
 - We use the raw `groq` SDK, not LangChain's ChatGroq wrapper. This gives us
@@ -45,13 +48,17 @@ from typing import Any, Dict, Optional
 from groq import APIError, APIStatusError, APITimeoutError, Groq, RateLimitError
 
 logger = logging.getLogger(__name__)
+from dotenv import load_dotenv
+
+load_dotenv()
 
 
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
 
-DEFAULT_MODEL = "qwen-2.5-coder-32b"
+DEFAULT_MODEL = "qwen/qwen3.6-27b"
+GEMINI_DEFAULT_MODEL = "gemini-2.5-flash"
 
 # Conservative defaults. Code review prompts are long (diff + RAG context),
 # completions are short (structured JSON), so we bias the token budget
@@ -66,6 +73,25 @@ DEFAULT_TEMPERATURE = 0.1  # low temperature: we want consistent, deterministic
 MAX_RETRIES = 3
 INITIAL_BACKOFF_SECONDS = 1.0
 BACKOFF_MULTIPLIER = 2.0
+
+# Daily limits cannot be resolved by waiting a few seconds, unlike TPM limits.
+_DAILY_CAP_MARKERS = ("tokens per day", " tpd", "tpd")
+
+# Reasoning-capable models (e.g. Qwen3) spend completion tokens on a hidden
+# chain-of-thought before emitting the final answer. Groq counts that thinking
+# against max_tokens, so a verbose reasoning pass can exhaust the whole budget
+# and leave zero tokens for the actual JSON output (response comes back
+# truncated with empty content). Our checker prompts need a deterministic,
+# structured JSON answer, not chain-of-thought, so we disable reasoning for
+# these models via `reasoning_effort="none"`. Non-reasoning models reject this
+# parameter outright (400 "reasoning_effort is not supported with this
+# model"), so it must only be sent when the model actually supports it.
+_REASONING_MODEL_MARKERS = ("qwen3",)
+
+
+def _is_reasoning_model(model: str) -> bool:
+    normalized = model.lower()
+    return any(marker in normalized for marker in _REASONING_MODEL_MARKERS)
 
 
 # ---------------------------------------------------------------------------
@@ -92,6 +118,7 @@ class LLMCallResult:
     raw_response: Optional[str]
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    provider: str = "groq"
 
     @property
     def total_tokens(self) -> int:
@@ -103,6 +130,7 @@ class LLMCallResult:
 # ---------------------------------------------------------------------------
 
 _client: Optional[Groq] = None
+_gemini_client: Any = None
 
 
 def get_client() -> Groq:
@@ -128,8 +156,29 @@ def get_client() -> Groq:
 
 def reset_client() -> None:
     """Reset the singleton. Used by tests to inject a mock client cleanly."""
-    global _client
+    global _client, _gemini_client
     _client = None
+    _gemini_client = None
+
+
+def _get_gemini_client() -> Any | None:
+    """Return a lazily-created Gemini client, or None when it is not configured."""
+    global _gemini_client
+    if _gemini_client is not None:
+        return _gemini_client
+
+    api_key = os.environ.get("GEMINI_API_KEY")
+    if not api_key:
+        return None
+
+    try:
+        from google import genai
+    except ImportError:
+        logger.warning("Gemini fallback unavailable: google-genai is not installed")
+        return None
+
+    _gemini_client = genai.Client(api_key=api_key)
+    return _gemini_client
 
 
 # ---------------------------------------------------------------------------
@@ -159,7 +208,7 @@ def call_llm_json(
         system_prompt: The role + task description (e.g. SecurityCheckerNode's
                         system prompt from the project plan).
         user_content:  The diff chunk + RAG context to review.
-        model:         Groq model ID. Defaults to qwen-2.5-coder-32b.
+        model:         Groq model ID. Defaults to Qwen/Qwen3.6-27B.
         max_tokens:    Response token budget.
         temperature:   Sampling temperature. Low by default for consistency.
 
@@ -168,26 +217,28 @@ def call_llm_json(
         May raise RuntimeError if GROQ_API_KEY is missing (a config error,
         not a runtime error, so it's appropriate to fail loudly).
     """
-    client = get_client()
+    try:
+        client = get_client()
+    except RuntimeError as exc:
+        logger.warning("Groq is unavailable; attempting Gemini fallback: %s", exc)
+        return _call_gemini(system_prompt, user_content, max_tokens, temperature)
 
     last_error: Optional[str] = None
     backoff = INITIAL_BACKOFF_SECONDS
 
     for attempt in range(1, MAX_RETRIES + 1):
         try:
-            response = client.chat.completions.create(
-                model=model,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_content},
-                ],
-                max_tokens=max_tokens,
-                temperature=temperature,
+            response = _create_completion(
+                client, model, system_prompt, user_content, max_tokens,
+                temperature, json_mode=True,
             )
             return _parse_response(response)
 
         except RateLimitError as exc:
             last_error = f"RateLimitError: {exc}"
+            if _is_daily_cap_error(str(exc)):
+                logger.warning("Groq daily token cap reached; falling back to Gemini")
+                return _call_gemini(system_prompt, user_content, max_tokens, temperature)
             logger.warning(
                 "Groq rate limit hit (attempt %d/%d), backing off %.1fs",
                 attempt, MAX_RETRIES, backoff,
@@ -209,6 +260,30 @@ def call_llm_json(
             continue
 
         except APIStatusError as exc:
+            if exc.status_code == 400 and "json_validate_failed" in str(exc):
+                # Qwen can occasionally fail Groq's JSON-mode validation even
+                # when the prompt explicitly requests JSON. Retry once without
+                # JSON mode; _parse_response still validates the response.
+                logger.warning(
+                    "Groq JSON-mode validation failed; retrying once without JSON mode"
+                )
+                try:
+                    response = _create_completion(
+                        client, model, system_prompt, user_content, max_tokens,
+                        temperature, json_mode=False,
+                    )
+                    return _parse_response(response)
+                except APIError as fallback_exc:
+                    return LLMCallResult(
+                        success=False,
+                        data=None,
+                        error=(
+                            "Groq JSON-mode validation failed and fallback request "
+                            f"failed: {type(fallback_exc).__name__}: {fallback_exc}"
+                        ),
+                        raw_response=None,
+                    )
+
             # 5xx server errors are transient and worth retrying.
             # 4xx (other than rate limit, handled above) are not — e.g. a
             # 400 means our request was malformed and retrying won't help.
@@ -248,6 +323,85 @@ def call_llm_json(
     )
 
 
+def _is_daily_cap_error(message: str) -> bool:
+    """Differentiate Groq daily-cap errors from retryable per-minute limits."""
+    normalized = message.lower()
+    return any(marker in normalized for marker in _DAILY_CAP_MARKERS)
+
+
+def _call_gemini(
+    system_prompt: str,
+    user_content: str,
+    max_tokens: int,
+    temperature: float,
+) -> LLMCallResult:
+    """Use Gemini only when the Groq primary provider is unavailable."""
+    client = _get_gemini_client()
+    if client is None:
+        return LLMCallResult(
+            success=False,
+            data=None,
+            error="Gemini fallback unavailable: GEMINI_API_KEY is not set or google-genai is not installed",
+            raw_response=None,
+            provider="gemini",
+        )
+
+    try:
+        from google.genai import types
+
+        response = client.models.generate_content(
+            model=GEMINI_DEFAULT_MODEL,
+            contents=f"{system_prompt}\n\n---\n\n{user_content}",
+            config=types.GenerateContentConfig(
+                max_output_tokens=max_tokens,
+                temperature=temperature,
+                response_mime_type="application/json",
+            ),
+        )
+    except Exception as exc:  # Gemini SDK errors have several concrete types.
+        return LLMCallResult(
+            success=False,
+            data=None,
+            error=f"Gemini error: {type(exc).__name__}: {exc}",
+            raw_response=None,
+            provider="gemini",
+        )
+
+    raw_text = getattr(response, "text", "") or ""
+    parsed = _parse_text_response(raw_text, provider="Gemini")
+    parsed.provider = "gemini"
+    return parsed
+
+
+def _create_completion(
+    client: Groq,
+    model: str,
+    system_prompt: str,
+    user_content: str,
+    max_tokens: int,
+    temperature: float,
+    *,
+    json_mode: bool,
+) -> Any:
+    """Create one completion, optionally using Groq JSON Object Mode."""
+    kwargs: Dict[str, Any] = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content},
+        ],
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+    }
+    if json_mode:
+        # Prompts alone do not reliably prevent reasoning-capable models from
+        # emitting prose before the JSON payload.
+        kwargs["response_format"] = {"type": "json_object"}
+    if _is_reasoning_model(model):
+        kwargs["reasoning_effort"] = "none"
+    return client.chat.completions.create(**kwargs)
+
+
 # ---------------------------------------------------------------------------
 # Response parsing
 # ---------------------------------------------------------------------------
@@ -274,12 +428,28 @@ def _parse_response(response: Any) -> LLMCallResult:
         )
 
     raw_text = response.choices[0].message.content or ""
+    return _parse_text_response(
+        raw_text,
+        provider="Groq",
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+    )
+
+
+def _parse_text_response(
+    raw_text: str,
+    *,
+    provider: str,
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+) -> LLMCallResult:
+    """Validate a provider's text response as a single JSON object."""
 
     if not raw_text.strip():
         return LLMCallResult(
             success=False,
             data=None,
-            error="Groq returned an empty response",
+            error=f"{provider} returned an empty response",
             raw_response=raw_text,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
@@ -293,7 +463,7 @@ def _parse_response(response: Any) -> LLMCallResult:
         return LLMCallResult(
             success=False,
             data=None,
-            error=f"JSONDecodeError: {exc}",
+            error=f"{provider} JSONDecodeError: {exc}",
             raw_response=raw_text,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
@@ -303,7 +473,7 @@ def _parse_response(response: Any) -> LLMCallResult:
         return LLMCallResult(
             success=False,
             data=None,
-            error=f"Expected a JSON object, got {type(data).__name__}",
+            error=f"{provider} returned {type(data).__name__}, expected a JSON object",
             raw_response=raw_text,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,

@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
-from app.agent.nodes.bug_detector import run
+from app.agent.nodes.bug_detector import MAX_FINDINGS_PER_CHUNK, run
 from app.agent.state import AgentState, DiffChunk, initial_state
 from app.llm.client import LLMCallResult
 
@@ -145,3 +145,21 @@ class TestRunNode:
                     assert "bug_findings" in result
                 except Exception as exc:
                     pytest.fail(f"run() raised on payload {payload}: {exc}")
+
+    def test_caps_findings_per_chunk_to_the_strongest(self, sample_chunk):
+        """MAX_FINDINGS_PER_CHUNK is a safety net against an unusually chatty response."""
+        state: AgentState = initial_state(
+            raw_diff="diff", repo_full_name="a/b", pr_number=1, head_sha="x"
+        )
+        state["diff_chunks"] = [sample_chunk]
+
+        chatty_result = _success_result({"findings": [
+            {"file_path": "src/processor.py", "line_number": i,
+             "severity": "warning", "comment": f"issue {i}"}
+            for i in range(8)
+        ]})
+
+        with patch("app.agent.nodes.bug_detector.call_llm_json", return_value=chatty_result):
+            result = run(state)
+
+        assert len(result["bug_findings"]) == MAX_FINDINGS_PER_CHUNK

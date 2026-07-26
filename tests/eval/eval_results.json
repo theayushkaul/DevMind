@@ -1,0 +1,560 @@
+{
+  "timestamp": "2026-07-26T13:40:34Z",
+  "dry_run": false,
+  "aggregate": {
+    "precision": 0.947,
+    "recall": 0.947,
+    "false_positive_rate": 0.053,
+    "latency_p50_seconds": 11.06,
+    "latency_p95_seconds": 34.12,
+    "total_samples": 10,
+    "total_findings": 19,
+    "total_true_positives": 18,
+    "total_false_positives": 1,
+    "total_false_negatives": 1
+  },
+  "per_sample": [
+    {
+      "sample_id": "sql_injection_fstring",
+      "description": "SQL injection via f-string interpolation",
+      "ground_truth_count": 2,
+      "findings_count": 2,
+      "true_positives": 2,
+      "false_positives": 0,
+      "false_negatives": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "findings": [
+        {
+          "file_path": "src/api/routes.py",
+          "line_number": 6,
+          "category": "security",
+          "severity": "critical",
+          "comment": "SQL injection risk: user input 'user_id' is directly interpolated into the SQL query string using an f-string. Use parameterized queries to prevent injection attacks.",
+          "confidence": 0.9
+        },
+        {
+          "file_path": "src/api/routes.py",
+          "line_number": 6,
+          "category": "style",
+          "severity": "suggestion",
+          "comment": "The function `get_user` mixes routing logic, query construction, and database execution. Consider extracting the database query logic into a separate service or repository layer to adhere to the Single Responsibility Principle.",
+          "confidence": 0.5
+        }
+      ],
+      "latency_seconds": 1.35,
+      "tokens_used": 1650,
+      "pipeline_error": null,
+      "checker_diagnostics": [
+        {
+          "checker": "security_checker",
+          "chunk": "src/api/routes.py:0",
+          "status": "success",
+          "response_findings": 1,
+          "accepted_findings": 1
+        },
+        {
+          "checker": "bug_detector",
+          "chunk": "src/api/routes.py:0",
+          "status": "success",
+          "response_findings": 0,
+          "accepted_findings": 0
+        },
+        {
+          "checker": "style_checker",
+          "chunk": "src/api/routes.py:0",
+          "status": "success",
+          "response_findings": 2,
+          "accepted_findings": 2
+        }
+      ]
+    },
+    {
+      "sample_id": "hardcoded_api_key",
+      "description": "API key hardcoded in source",
+      "ground_truth_count": 3,
+      "findings_count": 2,
+      "true_positives": 2,
+      "false_positives": 0,
+      "false_negatives": 1,
+      "precision": 1.0,
+      "recall": 0.667,
+      "findings": [
+        {
+          "file_path": "src/integrations/stripe.py",
+          "line_number": 3,
+          "category": "security",
+          "severity": "critical",
+          "comment": "Hardcoded secret: Stripe secret key is hardcoded in the source code. This exposes sensitive credentials if the code is committed to version control. Use environment variables or a secrets manager instead.",
+          "confidence": 0.9
+        },
+        {
+          "file_path": "src/integrations/stripe.py",
+          "line_number": 5,
+          "category": "bug",
+          "severity": "warning",
+          "comment": "API contract violation: stripe.PaymentIntent.create requires a 'customer' argument when charging a specific customer, but only 'amount' and 'currency' are provided. The 'customer_id' argument passed to the function is ignored, likely resulting in an API error or charging the wrong entity.",
+          "confidence": 0.75
+        }
+      ],
+      "latency_seconds": 17.14,
+      "tokens_used": 1608,
+      "pipeline_error": null,
+      "checker_diagnostics": [
+        {
+          "checker": "security_checker",
+          "chunk": "src/integrations/stripe.py:0",
+          "status": "success",
+          "response_findings": 1,
+          "accepted_findings": 1
+        },
+        {
+          "checker": "bug_detector",
+          "chunk": "src/integrations/stripe.py:0",
+          "status": "success",
+          "response_findings": 1,
+          "accepted_findings": 1
+        },
+        {
+          "checker": "style_checker",
+          "chunk": "src/integrations/stripe.py:0",
+          "status": "success",
+          "response_findings": 1,
+          "accepted_findings": 1
+        }
+      ]
+    },
+    {
+      "sample_id": "insecure_pickle",
+      "description": "pickle.loads on untrusted input",
+      "ground_truth_count": 2,
+      "findings_count": 3,
+      "true_positives": 2,
+      "false_positives": 1,
+      "false_negatives": 0,
+      "precision": 0.667,
+      "recall": 1.0,
+      "findings": [
+        {
+          "file_path": "src/session.py",
+          "line_number": 7,
+          "category": "security",
+          "severity": "critical",
+          "comment": "Insecure deserialization: pickle.loads is used on user-controlled input from cookies. An attacker can craft a malicious pickle payload to achieve Remote Code Execution (RCE).",
+          "confidence": 0.9
+        },
+        {
+          "file_path": "src/session.py",
+          "line_number": 6,
+          "category": "style",
+          "severity": "suggestion",
+          "comment": "The function `load_user_session` mixes concerns by handling both data retrieval (cookie access) and data deserialization (pickle). Consider separating the cookie fetching logic from the deserialization logic to improve testability and adherence to SRP.",
+          "confidence": 0.5
+        },
+        {
+          "file_path": "src/session.py",
+          "line_number": 5,
+          "category": "style",
+          "severity": "suggestion",
+          "comment": "Magic string 'session_data' should be extracted to a constant (e.g., SESSION_COOKIE_NAME) for consistency and easier maintenance.",
+          "confidence": 0.5
+        }
+      ],
+      "latency_seconds": 34.12,
+      "tokens_used": 1508,
+      "pipeline_error": null,
+      "checker_diagnostics": [
+        {
+          "checker": "security_checker",
+          "chunk": "src/session.py:0",
+          "status": "success",
+          "response_findings": 1,
+          "accepted_findings": 1
+        },
+        {
+          "checker": "bug_detector",
+          "chunk": "src/session.py:0",
+          "status": "success",
+          "response_findings": 0,
+          "accepted_findings": 0
+        },
+        {
+          "checker": "style_checker",
+          "chunk": "src/session.py:0",
+          "status": "success",
+          "response_findings": 2,
+          "accepted_findings": 2
+        }
+      ]
+    },
+    {
+      "sample_id": "off_by_one_loop",
+      "description": "Off-by-one in range()",
+      "ground_truth_count": 1,
+      "findings_count": 1,
+      "true_positives": 1,
+      "false_positives": 0,
+      "false_negatives": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "findings": [
+        {
+          "file_path": "src/processor.py",
+          "line_number": 3,
+          "category": "bug",
+          "severity": "warning",
+          "comment": "Off-by-one error: `range(len(items) - 1)` excludes the last element of the list. The loop should likely be `range(len(items))` to process all items.",
+          "confidence": 0.75
+        }
+      ],
+      "latency_seconds": 0.8,
+      "tokens_used": 1497,
+      "pipeline_error": null,
+      "checker_diagnostics": [
+        {
+          "checker": "security_checker",
+          "chunk": "src/processor.py:0",
+          "status": "success",
+          "response_findings": 0,
+          "accepted_findings": 0
+        },
+        {
+          "checker": "bug_detector",
+          "chunk": "src/processor.py:0",
+          "status": "success",
+          "response_findings": 1,
+          "accepted_findings": 1
+        },
+        {
+          "checker": "style_checker",
+          "chunk": "src/processor.py:0",
+          "status": "success",
+          "response_findings": 1,
+          "accepted_findings": 1
+        }
+      ]
+    },
+    {
+      "sample_id": "silent_exception_swallow",
+      "description": "Exception silently swallowed",
+      "ground_truth_count": 2,
+      "findings_count": 2,
+      "true_positives": 2,
+      "false_positives": 0,
+      "false_negatives": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "findings": [
+        {
+          "file_path": "src/handler.py",
+          "line_number": 6,
+          "category": "bug",
+          "severity": "warning",
+          "comment": "Silent exception handling: The `except Exception: pass` block swallows all errors, making debugging difficult and potentially hiding critical failures in `process(payload)`.",
+          "confidence": 0.75
+        },
+        {
+          "file_path": "src/handler.py",
+          "line_number": 5,
+          "category": "style",
+          "severity": "suggestion",
+          "comment": "The `handle_request` function is redundant. It simply wraps `process` with a try/except block that swallows all exceptions and returns `None` on failure. This adds no value, hides errors, and violates the principle of least surprise. Either remove `handle_request` and call `process` directly, or implement proper error handling/logging if the wrapper is intended for a specific purpose.",
+          "confidence": 0.5
+        }
+      ],
+      "latency_seconds": 7.94,
+      "tokens_used": 1474,
+      "pipeline_error": null,
+      "checker_diagnostics": [
+        {
+          "checker": "security_checker",
+          "chunk": "src/handler.py:0",
+          "status": "success",
+          "response_findings": 0,
+          "accepted_findings": 0
+        },
+        {
+          "checker": "bug_detector",
+          "chunk": "src/handler.py:0",
+          "status": "success",
+          "response_findings": 1,
+          "accepted_findings": 1
+        },
+        {
+          "checker": "style_checker",
+          "chunk": "src/handler.py:0",
+          "status": "success",
+          "response_findings": 1,
+          "accepted_findings": 1
+        }
+      ]
+    },
+    {
+      "sample_id": "missing_null_check",
+      "description": "Null check on wrong variable",
+      "ground_truth_count": 1,
+      "findings_count": 1,
+      "true_positives": 1,
+      "false_positives": 0,
+      "false_negatives": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "findings": [
+        {
+          "file_path": "src/auth.py",
+          "line_number": 8,
+          "category": "bug",
+          "severity": "warning",
+          "comment": "Potential AttributeError: 'profile' is not checked for None before accessing 'profile.role'. If db.find_profile returns None, this will raise an AttributeError.",
+          "confidence": 0.75
+        }
+      ],
+      "latency_seconds": 11.02,
+      "tokens_used": 1497,
+      "pipeline_error": null,
+      "checker_diagnostics": [
+        {
+          "checker": "security_checker",
+          "chunk": "src/auth.py:0",
+          "status": "success",
+          "response_findings": 0,
+          "accepted_findings": 0
+        },
+        {
+          "checker": "bug_detector",
+          "chunk": "src/auth.py:0",
+          "status": "success",
+          "response_findings": 1,
+          "accepted_findings": 1
+        },
+        {
+          "checker": "style_checker",
+          "chunk": "src/auth.py:0",
+          "status": "success",
+          "response_findings": 1,
+          "accepted_findings": 1
+        }
+      ]
+    },
+    {
+      "sample_id": "magic_number",
+      "description": "Magic number without constant",
+      "ground_truth_count": 1,
+      "findings_count": 1,
+      "true_positives": 1,
+      "false_positives": 0,
+      "false_negatives": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "findings": [
+        {
+          "file_path": "src/cache.py",
+          "line_number": 6,
+          "category": "style",
+          "severity": "suggestion",
+          "comment": "Magic number 86400 should be extracted to a named constant (e.g., SECONDS_IN_DAY) for readability and maintainability.",
+          "confidence": 0.5
+        }
+      ],
+      "latency_seconds": 10.84,
+      "tokens_used": 1391,
+      "pipeline_error": null,
+      "checker_diagnostics": [
+        {
+          "checker": "security_checker",
+          "chunk": "src/cache.py:0",
+          "status": "success",
+          "response_findings": 0,
+          "accepted_findings": 0
+        },
+        {
+          "checker": "bug_detector",
+          "chunk": "src/cache.py:0",
+          "status": "success",
+          "response_findings": 0,
+          "accepted_findings": 0
+        },
+        {
+          "checker": "style_checker",
+          "chunk": "src/cache.py:0",
+          "status": "success",
+          "response_findings": 1,
+          "accepted_findings": 1
+        }
+      ]
+    },
+    {
+      "sample_id": "clean_refactor",
+      "description": "Mostly clean pagination helper \u00e2\u20ac\u201d missing input validation on page/page_size is the only real issue",
+      "ground_truth_count": 2,
+      "findings_count": 2,
+      "true_positives": 2,
+      "false_positives": 0,
+      "false_negatives": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "findings": [
+        {
+          "file_path": "src/utils.py",
+          "line_number": 6,
+          "category": "bug",
+          "severity": "warning",
+          "comment": "Potential IndexError or incorrect slicing if page is <= 0. If page is 0, start becomes -page_size, which in Python slicing returns the last page_size items instead of an empty list or the first page. If page is negative, it may return unexpected results or raise an error depending on implementation details, though slicing handles negative indices gracefully by wrapping. The function assumes 1-based indexing for 'page' but does not validate that page >= 1.",
+          "confidence": 0.75
+        },
+        {
+          "file_path": "src/utils.py",
+          "line_number": 3,
+          "category": "style",
+          "severity": "suggestion",
+          "comment": "Use `typing.Sequence` or `typing.Iterable` instead of `typing.List` for input types to allow tuples and other iterables, and use `typing.List[T]` or `list[T]` (Python 3.9+) for return types to specify the element type. Using bare `List` is deprecated and less informative.",
+          "confidence": 0.5
+        }
+      ],
+      "latency_seconds": 12.12,
+      "tokens_used": 1733,
+      "pipeline_error": null,
+      "checker_diagnostics": [
+        {
+          "checker": "security_checker",
+          "chunk": "src/utils.py:0",
+          "status": "success",
+          "response_findings": 0,
+          "accepted_findings": 0
+        },
+        {
+          "checker": "bug_detector",
+          "chunk": "src/utils.py:0",
+          "status": "success",
+          "response_findings": 1,
+          "accepted_findings": 1
+        },
+        {
+          "checker": "style_checker",
+          "chunk": "src/utils.py:0",
+          "status": "success",
+          "response_findings": 1,
+          "accepted_findings": 1
+        }
+      ]
+    },
+    {
+      "sample_id": "async_race_condition",
+      "description": "Race condition in async handler",
+      "ground_truth_count": 3,
+      "findings_count": 3,
+      "true_positives": 3,
+      "false_positives": 0,
+      "false_negatives": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "findings": [
+        {
+          "file_path": "src/counter.py",
+          "line_number": 7,
+          "category": "bug",
+          "severity": "warning",
+          "comment": "Race condition: The global variable `request_count` is read and modified without synchronization. In an async context where `handle_request` can be awaited and interleaved, concurrent calls may read the same value before incrementing, leading to lost updates.",
+          "confidence": 0.75
+        },
+        {
+          "file_path": "src/counter.py",
+          "line_number": 3,
+          "category": "style",
+          "severity": "suggestion",
+          "comment": "Using a global variable `request_count` for state management is fragile and not thread-safe. Consider encapsulating the counter within a class or using `asyncio.Lock` if shared state is necessary.",
+          "confidence": 0.5
+        },
+        {
+          "file_path": "src/counter.py",
+          "line_number": 5,
+          "category": "style",
+          "severity": "suggestion",
+          "comment": "The function `handle_request` mixes concerns: it increments a counter, processes the request, and returns the count. Consider separating the counting logic from the request processing logic for better maintainability and testability.",
+          "confidence": 0.5
+        }
+      ],
+      "latency_seconds": 12.43,
+      "tokens_used": 1561,
+      "pipeline_error": null,
+      "checker_diagnostics": [
+        {
+          "checker": "security_checker",
+          "chunk": "src/counter.py:0",
+          "status": "success",
+          "response_findings": 0,
+          "accepted_findings": 0
+        },
+        {
+          "checker": "bug_detector",
+          "chunk": "src/counter.py:0",
+          "status": "success",
+          "response_findings": 1,
+          "accepted_findings": 1
+        },
+        {
+          "checker": "style_checker",
+          "chunk": "src/counter.py:0",
+          "status": "success",
+          "response_findings": 2,
+          "accepted_findings": 2
+        }
+      ]
+    },
+    {
+      "sample_id": "jwt_verify_disabled",
+      "description": "JWT verification disabled",
+      "ground_truth_count": 2,
+      "findings_count": 2,
+      "true_positives": 2,
+      "false_positives": 0,
+      "false_negatives": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "findings": [
+        {
+          "file_path": "src/auth/tokens.py",
+          "line_number": 4,
+          "category": "security",
+          "severity": "critical",
+          "comment": "Authentication bypass: JWT signature verification is explicitly disabled ('verify_signature': False). This allows attackers to forge arbitrary tokens and impersonate any user.",
+          "confidence": 0.9
+        },
+        {
+          "file_path": "src/auth/tokens.py",
+          "line_number": 4,
+          "category": "style",
+          "severity": "suggestion",
+          "comment": "The dictionary literal {'verify_signature': False} is a magic configuration. Extract this to a named constant (e.g., UNSAFE_DECODE_OPTIONS) to improve readability and allow for easy reuse or modification of decode settings.",
+          "confidence": 0.5
+        }
+      ],
+      "latency_seconds": 11.06,
+      "tokens_used": 1519,
+      "pipeline_error": null,
+      "checker_diagnostics": [
+        {
+          "checker": "security_checker",
+          "chunk": "src/auth/tokens.py:0",
+          "status": "success",
+          "response_findings": 2,
+          "accepted_findings": 1
+        },
+        {
+          "checker": "bug_detector",
+          "chunk": "src/auth/tokens.py:0",
+          "status": "success",
+          "response_findings": 0,
+          "accepted_findings": 0
+        },
+        {
+          "checker": "style_checker",
+          "chunk": "src/auth/tokens.py:0",
+          "status": "success",
+          "response_findings": 1,
+          "accepted_findings": 1
+        }
+      ]
+    }
+  ]
+}

@@ -27,7 +27,7 @@ heavily-commented version of this same pattern.
 from __future__ import annotations
 
 import logging
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from app.agent.nodes._finding_parser import build_user_content, extract_findings
 from app.agent.state import AgentState, DiffChunk, ReviewFinding
@@ -55,6 +55,15 @@ Look for:
 - Missing edge cases (empty list, zero division, negative input)
 - API contract violations (calling function with wrong argument types/order)
 
+Do NOT report security vulnerabilities, even ones that are also technically
+logic errors (e.g. pickle.loads on untrusted input is a deserialization bug,
+but still out of scope here). SQL injection, hardcoded secrets, authentication
+flaws, insecure deserialization, XSS, and path traversal are handled
+exclusively by the security checker — never duplicate their findings here.
+
+Report only the bugs you're confident are real — prefer fewer, high-confidence
+findings over an exhaustive list of theoretical edge cases.
+
 Output ONLY valid JSON:
 {
   "findings": [
@@ -74,6 +83,11 @@ CONFIDENCE_BY_SEVERITY: Dict[str, float] = {
     "warning": 0.75,
     "suggestion": 0.6,
 }
+
+# Bug findings have been high-value/low-noise in practice, so this is a loose
+# safety net rather than a primary control (contrast style_checker's tighter
+# cap) — see _finding_parser.extract_findings's `max_findings` docstring.
+MAX_FINDINGS_PER_CHUNK = 4
 
 
 # ---------------------------------------------------------------------------
@@ -97,6 +111,7 @@ def run(state: AgentState) -> AgentState:
     all_findings: List[ReviewFinding] = []
     tokens_used = state.get("tokens_used", 0)
     chunk_errors: List[str] = []
+    diagnostics: List[Dict[str, Any]] = list(state.get("checker_diagnostics", []))
 
     for chunk in diff_chunks:
         result = _review_chunk(chunk, repo_context)
@@ -107,6 +122,10 @@ def run(state: AgentState) -> AgentState:
                 "%s: chunk %s failed: %s", NODE_LABEL, chunk.dedup_key, result.error,
             )
             chunk_errors.append(f"{chunk.dedup_key}: {result.error}")
+            diagnostics.append({
+                "checker": NODE_NAME, "chunk": chunk.dedup_key,
+                "status": "llm_failure", "error": result.error,
+            })
             continue
 
         findings = extract_findings(
@@ -115,8 +134,15 @@ def run(state: AgentState) -> AgentState:
             source_node=NODE_NAME,
             confidence_by_severity=CONFIDENCE_BY_SEVERITY,
             node_label=NODE_LABEL,
+            max_findings=MAX_FINDINGS_PER_CHUNK,
         )
         all_findings.extend(findings)
+        raw_findings = result.data.get("findings") if isinstance(result.data, dict) else None
+        diagnostics.append({
+            "checker": NODE_NAME, "chunk": chunk.dedup_key,
+            "status": "success", "response_findings": len(raw_findings) if isinstance(raw_findings, list) else None,
+            "accepted_findings": len(findings),
+        })
 
     logger.info(
         "%s: reviewed %d chunks, found %d issues, %d chunk failures",
@@ -126,6 +152,7 @@ def run(state: AgentState) -> AgentState:
     update: AgentState = {  # type: ignore[assignment]
         "bug_findings": all_findings,
         "tokens_used": tokens_used,
+        "checker_diagnostics": diagnostics,
     }
 
     if chunk_errors and len(chunk_errors) == len(diff_chunks):

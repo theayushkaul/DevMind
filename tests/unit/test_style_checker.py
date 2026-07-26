@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import pytest
 
-from app.agent.nodes.style_checker import run
+from app.agent.nodes.style_checker import MAX_FINDINGS_PER_CHUNK, run
 from app.agent.state import AgentState, DiffChunk, initial_state
 from app.llm.client import LLMCallResult
 
@@ -169,3 +169,25 @@ class TestRunNode:
                     assert "style_findings" in result
                 except Exception as exc:
                     pytest.fail(f"run() raised on payload {payload}: {exc}")
+
+    def test_caps_findings_per_chunk_to_the_strongest(self, sample_chunk):
+        """
+        style_checker is asked (in its prompt) to be selective, but that's a
+        request, not a guarantee — MAX_FINDINGS_PER_CHUNK is the deterministic
+        backstop that applies regardless of how chatty the model actually is.
+        """
+        state: AgentState = initial_state(
+            raw_diff="diff", repo_full_name="a/b", pr_number=1, head_sha="x"
+        )
+        state["diff_chunks"] = [sample_chunk]
+
+        chatty_result = _success_result({"findings": [
+            {"file_path": "src/utils.py", "line_number": i,
+             "severity": "suggestion", "comment": f"nit {i}"}
+            for i in range(8)
+        ]})
+
+        with patch("app.agent.nodes.style_checker.call_llm_json", return_value=chatty_result):
+            result = run(state)
+
+        assert len(result["style_findings"]) == MAX_FINDINGS_PER_CHUNK

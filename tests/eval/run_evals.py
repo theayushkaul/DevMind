@@ -25,8 +25,31 @@ Metrics computed:
     FP rate:    Of all findings, what % have no corresponding ground truth?
     Latency:    p50/p95 of pipeline execution time in seconds.
 
-A "match" is defined as: same category AND line_number within ±3 lines
-(LLMs sometimes off-by-one on line numbers) AND same file_path.
+A "match" is defined as: category is one of the ground truth's accepted
+categories AND line_number within ±3 lines (LLMs sometimes off-by-one on line
+numbers) AND same file_path.
+
+Why "one of the accepted categories" rather than a single fixed category:
+some real issues are legitimately classifiable more than one way depending on
+which angle a checker approaches them from — e.g. an API call silently
+ignoring one of its arguments is a correctness defect (bug_detector's lane)
+but is just as often expressed as a dead-code/unused-parameter observation
+(style_checker's lane). Forcing ground truth to pick exactly one category for
+such an issue would mean marking a correct catch as a false positive purely
+because the wrong (but equally valid) checker caught it. `categories` is a
+list for this reason; single-category issues just use a one-element list.
+
+This is intentionally distinct from (and not a replacement for) the
+cross-category duplicate suppression in comment_synthesizer.py. That step
+collapses near-duplicate findings BEFORE they reach a PR, on the assumption
+there should only be one comment about a given real issue. This match
+definition governs how we score whatever comes out the other end of that
+step — it does not relax dedup, and matching remains one-to-one: each
+ground-truth entry can be satisfied by at most one finding, and each finding
+can satisfy at most one ground-truth entry (see the matched_gt_indices/
+"already matched" tracking in _evaluate_sample below) — so a real issue
+correctly caught exactly once, however it's categorized, always contributes
+exactly one true positive, never more.
 
 Results are written to tests/eval/eval_results.json.
 """
@@ -62,7 +85,8 @@ def _is_match(finding: ReviewFinding, ground_truth: dict) -> bool:
     """
     A finding matches a ground truth label if:
       1. file_path matches exactly
-      2. category matches exactly (security/bug/style)
+      2. category is one of ground_truth["categories"] (see module docstring
+         for why this is a set membership check, not equality)
       3. line_number is within ±LINE_MATCH_TOLERANCE lines
 
     We don't match on comment text — LLM phrasing varies, but the location
@@ -70,7 +94,7 @@ def _is_match(finding: ReviewFinding, ground_truth: dict) -> bool:
     """
     if finding.file_path != ground_truth["file_path"]:
         return False
-    if finding.category != ground_truth["category"]:
+    if finding.category not in ground_truth["categories"]:
         return False
     gt_line = ground_truth.get("line_number", -1)
     if gt_line >= 0 and abs(finding.line_number - gt_line) > LINE_MATCH_TOLERANCE:
@@ -266,6 +290,8 @@ def run_evals(
         result = _evaluate_sample(sample, findings)
         result["latency_seconds"] = round(latency, 2)
         result["tokens_used"] = state.get("tokens_used", 0)
+        result["pipeline_error"] = state.get("error")
+        result["checker_diagnostics"] = state.get("checker_diagnostics", [])
         per_sample_results.append(result)
 
         status = "✅" if result["false_positives"] == 0 and result["false_negatives"] == 0 else "⚠️"

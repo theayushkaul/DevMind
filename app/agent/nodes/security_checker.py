@@ -33,7 +33,7 @@ Design decisions:
 from __future__ import annotations
 
 import logging
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from app.agent.nodes._finding_parser import build_user_content, extract_findings
 from app.agent.state import AgentState, DiffChunk, ReviewFinding
@@ -106,6 +106,7 @@ def run(state: AgentState) -> AgentState:
     all_findings: List[ReviewFinding] = []
     tokens_used = state.get("tokens_used", 0)
     chunk_errors: List[str] = []
+    diagnostics: List[Dict[str, Any]] = list(state.get("checker_diagnostics", []))
 
     for chunk in diff_chunks:
         result = _review_chunk(chunk, repo_context)
@@ -116,6 +117,10 @@ def run(state: AgentState) -> AgentState:
                 "%s: chunk %s failed: %s", NODE_LABEL, chunk.dedup_key, result.error,
             )
             chunk_errors.append(f"{chunk.dedup_key}: {result.error}")
+            diagnostics.append({
+                "checker": NODE_NAME, "chunk": chunk.dedup_key,
+                "status": "llm_failure", "error": result.error,
+            })
             continue
 
         findings = extract_findings(
@@ -126,6 +131,12 @@ def run(state: AgentState) -> AgentState:
             node_label=NODE_LABEL,
         )
         all_findings.extend(findings)
+        raw_findings = result.data.get("findings") if isinstance(result.data, dict) else None
+        diagnostics.append({
+            "checker": NODE_NAME, "chunk": chunk.dedup_key,
+            "status": "success", "response_findings": len(raw_findings) if isinstance(raw_findings, list) else None,
+            "accepted_findings": len(findings),
+        })
 
     logger.info(
         "%s: reviewed %d chunks, found %d issues, %d chunk failures",
@@ -135,6 +146,7 @@ def run(state: AgentState) -> AgentState:
     update: AgentState = {  # type: ignore[assignment]
         "security_findings": all_findings,
         "tokens_used": tokens_used,
+        "checker_diagnostics": diagnostics,
     }
 
     # Only surface an error if EVERY chunk failed — partial failure is

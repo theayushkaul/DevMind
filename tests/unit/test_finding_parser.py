@@ -121,6 +121,69 @@ class TestExtractFindings:
 
 
 # ---------------------------------------------------------------------------
+# Tests: extract_findings() — max_findings cap
+# ---------------------------------------------------------------------------
+
+class TestMaxFindingsCap:
+
+    def test_none_means_uncapped(self, sample_chunk):
+        """Default behaviour (no cap passed) is unchanged from before the cap existed."""
+        data = {"findings": [
+            {"file_path": "a.py", "line_number": i, "severity": "suggestion", "comment": f"x{i}"}
+            for i in range(10)
+        ]}
+        findings = _extract(data, sample_chunk)
+        assert len(findings) == 10
+
+    def test_fewer_than_cap_returns_all(self, sample_chunk):
+        data = {"findings": [
+            {"file_path": "a.py", "line_number": 1, "severity": "suggestion", "comment": "only one"}
+        ]}
+        findings = extract_findings(
+            data, sample_chunk,
+            category="style", source_node="style_checker",
+            confidence_by_severity=CONFIDENCE_BY_SEVERITY,
+            node_label="StyleCheckerNode",
+            max_findings=3,
+        )
+        assert len(findings) == 1
+
+    def test_exceeds_cap_truncates(self, sample_chunk):
+        data = {"findings": [
+            {"file_path": "a.py", "line_number": i, "severity": "suggestion", "comment": f"x{i}"}
+            for i in range(6)
+        ]}
+        findings = extract_findings(
+            data, sample_chunk,
+            category="style", source_node="style_checker",
+            confidence_by_severity=CONFIDENCE_BY_SEVERITY,
+            node_label="StyleCheckerNode",
+            max_findings=3,
+        )
+        assert len(findings) == 3
+
+    def test_keeps_highest_severity_and_confidence_first(self, sample_chunk):
+        """When over the cap, the weakest findings (by severity, then confidence) are dropped."""
+        data = {"findings": [
+            {"file_path": "a.py", "line_number": 1, "severity": "suggestion", "comment": "weak"},
+            {"file_path": "a.py", "line_number": 2, "severity": "critical", "comment": "strongest"},
+            {"file_path": "a.py", "line_number": 3, "severity": "warning", "comment": "middle"},
+        ]}
+        findings = extract_findings(
+            data, sample_chunk,
+            category="style", source_node="style_checker",
+            confidence_by_severity=CONFIDENCE_BY_SEVERITY,
+            node_label="StyleCheckerNode",
+            max_findings=2,
+        )
+        assert len(findings) == 2
+        comments = [f.comment for f in findings]
+        assert "strongest" in comments
+        assert "middle" in comments
+        assert "weak" not in comments
+
+
+# ---------------------------------------------------------------------------
 # Tests: single-finding validation (via extract_findings, the public surface)
 # ---------------------------------------------------------------------------
 

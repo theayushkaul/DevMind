@@ -177,6 +177,7 @@ class TestCallLlmJsonSuccess:
         assert call_kwargs["model"] == "custom-model"
         assert call_kwargs["max_tokens"] == 999
         assert call_kwargs["temperature"] == 0.5
+        assert call_kwargs["response_format"] == {"type": "json_object"}
         assert call_kwargs["messages"] == [
             {"role": "system", "content": "sys"},
             {"role": "user", "content": "usr"},
@@ -224,7 +225,7 @@ class TestCallLlmJsonMalformedResponses:
         result = call_llm_json("system", "user")
 
         assert result.success is False
-        assert "Expected a JSON object" in result.error
+        assert "expected a JSON object" in result.error
 
     def test_handles_no_choices_in_response(self, mock_groq_client):
         usage = SimpleNamespace(prompt_tokens=10, completion_tokens=0)
@@ -316,6 +317,43 @@ class TestCallLlmJsonRetries:
 
         assert result.success is False
         assert mock_groq_client.chat.completions.create.call_count == 1  # no retry
+
+    def test_retries_without_json_mode_when_json_validation_fails(self, mock_groq_client):
+        fake_response = MagicMock(status_code=400)
+        validation_error = APIStatusError(
+            message="json_validate_failed", response=fake_response, body=None,
+        )
+        mock_groq_client.chat.completions.create.side_effect = [
+            validation_error,
+            _make_fake_response('{"findings": []}'),
+        ]
+
+        result = call_llm_json("system", "user")
+
+        assert result.success is True
+        assert mock_groq_client.chat.completions.create.call_count == 2
+        first_call, fallback_call = mock_groq_client.chat.completions.create.call_args_list
+        assert first_call.kwargs["response_format"] == {"type": "json_object"}
+        assert "response_format" not in fallback_call.kwargs
+
+    def test_falls_back_to_gemini_on_daily_groq_cap(self, mock_groq_client, monkeypatch):
+        fake_response = MagicMock(status_code=429)
+        daily_cap_error = RateLimitError(
+            message="TPD limit reached: tokens per day", response=fake_response, body=None,
+        )
+        mock_groq_client.chat.completions.create.side_effect = daily_cap_error
+        gemini_result = LLMCallResult(
+            success=True, data={"findings": []}, error=None,
+            raw_response='{"findings": []}', provider="gemini",
+        )
+        fallback = MagicMock(return_value=gemini_result)
+        monkeypatch.setattr("app.llm.client._call_gemini", fallback)
+
+        result = call_llm_json("system", "user")
+
+        assert result is gemini_result
+        fallback.assert_called_once_with("system", "user", 2048, 0.1)
+        assert mock_groq_client.chat.completions.create.call_count == 1
 
     def test_retries_on_500_server_error(self, mock_groq_client, monkeypatch):
         monkeypatch.setattr("app.llm.client.time.sleep", lambda _: None)

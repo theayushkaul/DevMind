@@ -24,7 +24,7 @@ Design principles applied:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Literal, Optional, TypedDict
+from typing import Any, Dict, List, Literal, Optional, TypedDict
 
 
 # ---------------------------------------------------------------------------
@@ -223,6 +223,8 @@ class AgentState(TypedDict, total=False):
                             nodes check this field to skip work if upstream failed.
         tokens_used:        Cumulative token count across all LLM calls. Used for
                             cost tracking and logged to Supabase after completion.
+        checker_diagnostics: Per-call summaries retained for evaluation and
+                            troubleshooting. Raw model responses are excluded.
     """
 
     raw_diff: str
@@ -237,6 +239,7 @@ class AgentState(TypedDict, total=False):
     final_comments: List[ReviewFinding]
     error: Optional[str]
     tokens_used: int
+    checker_diagnostics: List[Dict[str, Any]]
 
 
 def initial_state(
@@ -273,4 +276,5 @@ def initial_state(
         final_comments=[],
         error=None,
         tokens_used=0,
+        checker_diagnostics=[],
     )

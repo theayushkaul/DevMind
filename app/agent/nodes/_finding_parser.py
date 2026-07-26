@@ -48,6 +48,7 @@ def extract_findings(
     source_node: str,
     confidence_by_severity: Mapping[str, float],
     node_label: str,
+    max_findings: int | None = None,
 ) -> List[ReviewFinding]:
     """
     Convert a parsed LLM JSON response into a list of validated ReviewFindings.
@@ -68,6 +69,18 @@ def extract_findings(
                                   findings of the same nominal severity).
         node_label:               Human-readable name used in log messages,
                                   e.g. "SecurityCheckerNode".
+        max_findings:             Optional hard cap on findings returned per
+                                  chunk. A "be selective" instruction in a
+                                  system prompt is a request, not a guarantee —
+                                  a non-reasoning model asked for "the 2-3 most
+                                  important issues" will still sometimes list
+                                  six. Callers whose checklist is prone to
+                                  exhaustive listing (style_checker) pass a
+                                  cap here as the deterministic backstop; the
+                                  weakest findings (by severity, then
+                                  confidence) are dropped first. None (the
+                                  default) keeps all valid findings, unchanged
+                                  from prior behaviour.
 
     Returns:
         A list of valid ReviewFinding objects. Malformed entries are skipped
@@ -107,6 +120,13 @@ def extract_findings(
         )
         if finding is not None:
             results.append(finding)
+
+    if max_findings is not None and len(results) > max_findings:
+        logger.info(
+            "%s: %s produced %d findings, capping to the %d strongest",
+            node_label, chunk.dedup_key, len(results), max_findings,
+        )
+        results = sorted(results, key=lambda f: (f.severity_rank, -f.confidence))[:max_findings]
 
     return results
 

@@ -71,6 +71,13 @@ class TestRunNode:
         assert finding.severity == "critical"
         assert finding.category == "security"
         assert finding.source_node == "security_checker"
+        assert result["checker_diagnostics"] == [{
+            "checker": "security_checker",
+            "chunk": sample_chunk.dedup_key,
+            "status": "success",
+            "response_findings": 1,
+            "accepted_findings": 1,
+        }]
 
     def test_multiple_chunks_aggregate_findings(self, sample_chunk):
         chunk2 = DiffChunk(
@@ -140,6 +147,7 @@ class TestRunNode:
         assert result["security_findings"] == []
         assert result.get("error") is not None
         assert "GROQ_API_KEY" in result["error"]
+        assert result["checker_diagnostics"][0]["status"] == "llm_failure"
 
     def test_accumulates_token_usage_across_chunks(self, sample_chunk):
         chunk2 = DiffChunk(
