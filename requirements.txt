@@ -19,6 +19,7 @@
 # ---------------------------------------------------------------------------
 fastapi==0.138.*
 uvicorn==0.49.*             # ASGI server — `uvicorn app.main:app`
+python-dotenv==1.1.*        # Loads .env for local dev (app/llm/client.py)
 
 # ---------------------------------------------------------------------------
 # LLM & agent orchestration
